@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, ReactNode } from "react";
 import AppShell from "../app-shell";
 import { useDeals } from "../deals-context";
-import { designSystem } from "../theme";
+import { designSystem, DesignSystem } from "../theme";
 
 /* ── helpers ─────────────────────────────────────────────── */
 
@@ -17,6 +17,13 @@ function fmt(n: number): string {
   const abs = Math.abs(n);
   const str = abs.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
   return n < 0 ? `-US$${str}` : `US$${str}`;
+}
+
+function fmtCompact(n: number): string {
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${n < 0 ? "-" : ""}$${(abs / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `${n < 0 ? "-" : ""}$${(abs / 1_000).toFixed(0)}k`;
+  return fmt(n);
 }
 
 function fmtPct(n: number): string {
@@ -35,14 +42,12 @@ function annualPayment(principal: number, annualRate: number, years: number): nu
   return monthlyPayment(principal, annualRate, years) * 12;
 }
 
-/** Balance after N years of interest accrual with NO payments (seller-finance freeze). */
 function balanceAfterFreeze(principal: number, annualRate: number, freezeYears: number): number {
   if (principal <= 0 || freezeYears <= 0) return principal;
   const r = annualRate / 12;
   return principal * Math.pow(1 + r, freezeYears * 12);
 }
 
-/** Remaining balance on an amortizing loan after `yearsElapsed` years of on-time payments. */
 function remainingLoanBalance(
   principal: number,
   annualRate: number,
@@ -57,34 +62,6 @@ function remainingLoanBalance(
   const n = totalYears * 12;
   const m = yearsElapsed * 12;
   return principal * (Math.pow(1 + r, n) - Math.pow(1 + r, m)) / (Math.pow(1 + r, n) - 1);
-}
-
-/* ── theme ───────────────────────────────────────────────── */
-
-function scTheme(dark: boolean) {
-  return {
-    card: dark ? "bg-gray-900/50 border-gray-800/60 backdrop-blur-sm" : "bg-white border-slate-200/80 shadow-sm",
-    label: dark ? "text-slate-500 text-xs" : "text-slate-500 text-xs",
-    value: dark ? "text-slate-200 text-sm" : "text-slate-800 text-sm",
-    valueBold: dark ? "text-white text-sm font-bold" : "text-slate-900 text-sm font-bold",
-    editable: dark
-      ? "bg-amber-950/30 border-amber-800/40 text-amber-100 focus:ring-amber-500/30 focus:border-amber-600/60"
-      : "bg-amber-50 border-amber-200 text-amber-900 focus:ring-amber-400/40 focus:border-amber-400",
-    tableHead: dark
-      ? "bg-gray-800/40 text-slate-400 border-b border-gray-800/60"
-      : "bg-slate-50/80 text-slate-500 border-b border-slate-200",
-    divider: dark ? "border-gray-800/50" : "border-slate-200/80",
-    highlight: dark
-      ? "bg-gradient-to-r from-emerald-900/40 via-teal-900/30 to-emerald-900/40 text-emerald-100"
-      : "bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 text-emerald-900",
-    highlightText: "font-bold text-sm",
-    warning: dark ? "text-amber-400" : "text-amber-600",
-    negative: dark ? "text-rose-400" : "text-rose-600",
-    positive: dark ? "text-emerald-400" : "text-emerald-600",
-    note: dark ? "text-slate-600 text-xs italic" : "text-slate-400 text-xs italic",
-    purpleBar: dark ? "bg-emerald-900/30 text-emerald-300" : "bg-emerald-50 text-emerald-900",
-    sectionDivider: dark ? "border-gray-700/60" : "border-slate-300",
-  };
 }
 
 /* ── types ────────────────────────────────────────────────── */
@@ -105,10 +82,8 @@ type ScenarioInputs = {
   investorTerm: string;
   sbaInterestRate: string;
   sbaTerm: string;
-  // Seller revenue adjustments
   operationalExpenses: string;
   equityDistributions: string;
-  // Exit assumptions
   exitYears: string;
   exitMultiple: string;
   exitBrokerFeePct: string;
@@ -179,7 +154,6 @@ function calcScenario(s: ScenarioInputs) {
   const sellerRetainedPct = Number(s.sellerRetainedPct) / 100;
   const buyerPurchasePrice = valuation * buyerStockPct + workingCapital;
 
-  // Financing splits
   const sellerFinancingPct = Number(s.sellerFinancingPct) / 100;
   const sellerFinancing = buyerPurchasePrice * sellerFinancingPct;
   const sellerFinancingRate = Number(s.sellerFinancingRate) / 100;
@@ -194,9 +168,6 @@ function calcScenario(s: ScenarioInputs) {
   const sbaInterestRate = Number(s.sbaInterestRate) / 100;
   const sbaTerm = Number(s.sbaTerm);
 
-  // Payment calculations — Years 1-2 (seller finance frozen) vs Years 3+
-  // Seller finance is frozen for 2 years: no payments made, interest accrues on the
-  // principal, and at Year 3 the grown balance is re-amortized over the remaining term.
   const SF_FREEZE_YEARS = 2;
   const sfBalanceAfterFreeze = balanceAfterFreeze(sellerFinancing, sellerFinancingRate, SF_FREEZE_YEARS);
   const sfRemainingTerm = Math.max(sellerFinancingTerm - SF_FREEZE_YEARS, 0);
@@ -205,45 +176,35 @@ function calcScenario(s: ScenarioInputs) {
   const sbaAnnualPayment = annualPayment(sbaLoan, sbaInterestRate, sbaTerm);
   const investorAnnualPayment = annualPayment(investorFund, investorInterestRate, investorTerm);
 
-  // Years 1-2: seller finance frozen (0 payments), SBA + investor active
   const sfPaymentYr12 = 0;
   const sbaPaymentYr12 = sbaAnnualPayment;
   const investorPaymentYr12 = investorAnnualPayment;
   const totalDebtServiceYr12 = sfPaymentYr12 + sbaPaymentYr12 + investorPaymentYr12;
   const netCashFlowAfterDebtYr12 = cashFlow - totalDebtServiceYr12;
 
-  // Years 3+: seller finance re-amortized after 2yr accrual, all payments active
   const sfPaymentYr3 = sfAnnualPaymentYr3;
   const sbaPaymentYr3 = sbaAnnualPayment;
   const investorPaymentYr3 = investorAnnualPayment;
   const totalDebtServiceYr3 = sfPaymentYr3 + sbaPaymentYr3 + investorPaymentYr3;
   const netCashFlowAfterDebtYr3 = cashFlow - totalDebtServiceYr3;
 
-  // Seller cash in (annual cash received by seller — NOT top-line business revenue)
   const operationalExpenses = parseCurrency(s.operationalExpenses);
   const equityDistributions = parseCurrency(s.equityDistributions);
 
   const sellerCashInYr12 = operationalExpenses + equityDistributions + sfPaymentYr12;
   const sellerCashInYr3 = operationalExpenses + equityDistributions + sfPaymentYr3;
 
-  // Operating cash flow
   const operatingCashFlowYr12 = netCashFlowAfterDebtYr12;
   const operatingCashFlowYr3 = netCashFlowAfterDebtYr3;
 
-  // Profit projections (sums, not averages)
   const fiveYearNetProfits = operatingCashFlowYr12 * 2 + operatingCashFlowYr3 * 3;
   const tenYearNetProfits = operatingCashFlowYr12 * 2 + operatingCashFlowYr3 * 8;
 
-  // Exit calculations — use true amortization for remaining debt
   const exitYears = Number(s.exitYears);
   const exitMultiple = Number(s.exitMultiple);
   const exitBrokerFeePct = Number(s.exitBrokerFeePct) / 100;
   const exitSharePct = Number(s.exitSharePct) / 100;
 
-  // Remaining balances at exit based on each loan's actual amortization schedule.
-  // SBA + investor start paying from Year 1. Seller finance starts paying from Year 3
-  // (after the freeze), so it has only `exitYears - freeze` years of elapsed payments,
-  // amortizing the post-freeze balance over the remaining term.
   const sbaRemainingAtExit = remainingLoanBalance(sbaLoan, sbaInterestRate, sbaTerm, exitYears);
   const investorRemainingAtExit = remainingLoanBalance(investorFund, investorInterestRate, investorTerm, exitYears);
   const sfYearsPaidAtExit = Math.max(exitYears - SF_FREEZE_YEARS, 0);
@@ -260,7 +221,6 @@ function calcScenario(s: ScenarioInputs) {
     operatingCashFlowYr3 * Math.max(0, exitYears - 2);
   const buyerExitProfitWithCashflow = buyerExitProfitNoGrowth + cashFlowDuringExit;
 
-  // Cash to seller — at closing + SF payments over the post-freeze term
   const cashToSellerAtClosing = valuation * buyerStockPct;
   const cashFromSellerFinancing = sellerFinancing > 0
     ? sfPaymentYr12 * SF_FREEZE_YEARS + sfPaymentYr3 * sfRemainingTerm
@@ -286,335 +246,388 @@ function calcScenario(s: ScenarioInputs) {
   };
 }
 
+type Calc = ReturnType<typeof calcScenario>;
+
 /* ── component ───────────────────────────────────────────── */
 
 export default function ScenarioCalculatorPage() {
   const { dark } = useDeals();
   const [s1, setS1] = useState<ScenarioInputs>(DEFAULT_SCENARIO);
   const [s2, setS2] = useState<ScenarioInputs>(DEFAULT_SCENARIO_2);
-  const t = scTheme(dark);
   const ds = designSystem(dark);
 
   const calc1 = useMemo(() => calcScenario(s1), [s1]);
   const calc2 = useMemo(() => calcScenario(s2), [s2]);
 
-  const EditableInput = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
-    <input
-      type="text"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className={`w-full text-xs text-right px-2 py-1 rounded border outline-none focus:ring-1 ${t.editable}`}
-    />
-  );
-
-  function ScenarioColumn({
-    label,
-    inputs,
-    setInputs,
-    calc,
-  }: {
-    label: string;
-    inputs: ScenarioInputs;
-    setInputs: React.Dispatch<React.SetStateAction<ScenarioInputs>>;
-    calc: ReturnType<typeof calcScenario>;
-  }) {
-    const upd = (key: keyof ScenarioInputs, val: string) =>
-      setInputs((prev) => ({ ...prev, [key]: val }));
-
-    return (
-      <div className="space-y-4 flex-1 min-w-[420px]">
-        <div className="flex items-center gap-2">
-          <div className={`w-1 h-6 rounded-full ${ds.tabIndicator}`} />
-          <h2 className={`text-xl font-bold tracking-tight ${ds.heading}`}>{label}</h2>
-        </div>
-
-        {/* Main inputs table */}
-        <div className={`border rounded-lg overflow-hidden ${t.card}`}>
-          <table className="w-full text-xs">
-            <tbody>
-              {([
-                ["Company Valuation", "companyValuation", fmt(calc.valuation), true],
-                ["Cash Flow", "cashFlow", fmt(calc.cashFlow), true],
-                ["Sales Multiple", null, calc.salesMultiple.toFixed(2), false],
-                ["SBA Guarantee + Closing Costs", null, fmt(Math.round(calc.sbaGuaranteeCosts)), false,
-                  `${inputs.sbaGuaranteePct}% + ${fmt(parseCurrency(inputs.sbaGuaranteeFlatFee))} ... NOT IN THE LOAN CALCULATIONS`],
-                ["Working Capital", "workingCapital", fmt(calc.workingCapital), true],
-                ["Buyer Stock Purchase %", "buyerStockPurchasePct", fmtPct(calc.buyerStockPct * 100), true],
-                ["Seller or Investor Retained %", "sellerRetainedPct", fmtPct(calc.sellerRetainedPct * 100), true],
-                ["Buyer Purchase Price / Total Loan Amt", null, fmt(Math.round(calc.buyerPurchasePrice)), false],
-              ] as [string, keyof ScenarioInputs | null, string, boolean, string?][]).map(([rowLabel, key, display, editable, note]) => (
-                <tr key={rowLabel} className={`border-t ${t.divider}`}>
-                  <td className={`px-3 py-2 font-semibold ${t.value} w-56`}>{rowLabel}</td>
-                  <td className="px-3 py-2 w-32">
-                    {editable && key ? (
-                      <EditableInput value={inputs[key]} onChange={(v) => upd(key, v)} />
-                    ) : (
-                      <span className={t.valueBold}>{display}</span>
-                    )}
-                  </td>
-                  <td className={`px-3 py-1 ${t.note}`}>{note ?? ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Seller Financing */}
-        <div className={`border rounded-lg overflow-hidden ${t.card}`}>
-          <table className="w-full text-xs">
-            <tbody>
-              <tr className={`border-b ${t.divider}`}>
-                <td className={`px-3 py-2 font-semibold ${t.value} w-56`}>Seller Financing</td>
-                <td className={`px-3 py-2 ${t.valueBold} w-32`}>{fmt(Math.round(calc.sellerFinancing))}</td>
-                <td className={t.note}>{fmtPct(calc.sellerFinancingPct * 100)}</td>
-              </tr>
-              <tr className={`border-b ${t.divider}`}>
-                <td className={`px-3 py-2 font-semibold ${t.value}`}>Seller Financing Rate</td>
-                <td className="px-3 py-2"><EditableInput value={inputs.sellerFinancingRate} onChange={(v) => upd("sellerFinancingRate", v)} /></td>
-                <td />
-              </tr>
-              <tr>
-                <td className={`px-3 py-2 font-semibold ${t.value}`}>Seller Financing Term</td>
-                <td className="px-3 py-2"><EditableInput value={inputs.sellerFinancingTerm} onChange={(v) => upd("sellerFinancingTerm", v)} /></td>
-                <td className={t.note}>2 year freeze</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {/* Investor Fund */}
-        <div className={`border rounded-lg overflow-hidden ${t.card}`}>
-          <table className="w-full text-xs">
-            <tbody>
-              <tr className={`border-b ${t.divider}`}>
-                <td className={`px-3 py-2 font-semibold ${t.value} w-56`}>Investor Fund</td>
-                <td className={`px-3 py-2 ${t.valueBold} w-32`}>{fmt(Math.round(calc.investorFund))}</td>
-                <td className={t.note}>{fmtPct(calc.investorFundPct * 100)}</td>
-              </tr>
-              <tr className={`border-b ${t.divider}`}>
-                <td className={`px-3 py-2 font-semibold ${t.value}`}>Investor Interest Rate</td>
-                <td className="px-3 py-2"><EditableInput value={inputs.investorInterestRate} onChange={(v) => upd("investorInterestRate", v)} /></td>
-                <td />
-              </tr>
-              <tr>
-                <td className={`px-3 py-2 font-semibold ${t.value}`}>Investor Term</td>
-                <td className="px-3 py-2"><EditableInput value={inputs.investorTerm} onChange={(v) => upd("investorTerm", v)} /></td>
-                <td />
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {/* SBA Loan */}
-        <div className={`border rounded-lg overflow-hidden ${t.card}`}>
-          <table className="w-full text-xs">
-            <tbody>
-              <tr className={`border-b ${t.divider}`}>
-                <td className={`px-3 py-2 font-semibold ${t.value} w-56`}>SBA Loan</td>
-                <td className={`px-3 py-2 ${t.valueBold} w-32`}>{fmt(Math.round(calc.sbaLoan))}</td>
-                <td />
-              </tr>
-              <tr className={`border-b ${t.divider}`}>
-                <td className={`px-3 py-2 font-semibold ${t.value}`}>SBA Interest Rate</td>
-                <td className="px-3 py-2"><EditableInput value={inputs.sbaInterestRate} onChange={(v) => upd("sbaInterestRate", v)} /></td>
-                <td />
-              </tr>
-              <tr>
-                <td className={`px-3 py-2 font-semibold ${t.value}`}>SBA Term</td>
-                <td className="px-3 py-2"><EditableInput value={inputs.sbaTerm} onChange={(v) => upd("sbaTerm", v)} /></td>
-                <td />
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {/* Payment Breakdown */}
-        <div className={`border rounded-lg overflow-hidden ${t.card}`}>
-          <table className="w-full text-xs">
-            <thead>
-              <tr className={t.tableHead}>
-                <th className="px-3 py-2 text-left w-56" />
-                <th className="px-3 py-2 text-right">Annual - Years 1-2</th>
-                <th className="px-3 py-2 text-right">Annual - Years 3+</th>
-              </tr>
-            </thead>
-            <tbody>
-              {([
-                ["Seller Finance Payments", calc.sfPaymentYr12, calc.sfPaymentYr3],
-                ["SBA Loan Payments", calc.sbaPaymentYr12, calc.sbaPaymentYr3],
-                ["Investor Payments", calc.investorPaymentYr12, calc.investorPaymentYr3],
-                ["Total Payments (Debt Service)", calc.totalDebtServiceYr12, calc.totalDebtServiceYr3],
-              ] as [string, number, number][]).map(([rowLabel, yr12, yr3], i) => (
-                <tr key={rowLabel} className={`border-t ${t.divider}`}>
-                  <td className={`px-3 py-2 font-semibold ${t.value}`}>{rowLabel}</td>
-                  <td className={`px-3 py-2 text-right ${t.valueBold}`}>{fmt(Math.round(yr12))}</td>
-                  <td className={`px-3 py-2 text-right ${t.valueBold}`}>{fmt(Math.round(yr3))}</td>
-                </tr>
-              ))}
-              <tr className={`border-t-2 ${t.sectionDivider}`}>
-                <td className={`px-3 py-2 font-bold ${ds.heading}`}>Net Cash Flow - After Debt Payments</td>
-                <td className={`px-3 py-2 text-right font-bold ${calc.netCashFlowAfterDebtYr12 >= 0 ? t.positive : t.value}`}>
-                  {fmt(Math.round(calc.netCashFlowAfterDebtYr12))}
-                </td>
-                <td className={`px-3 py-2 text-right font-bold ${calc.netCashFlowAfterDebtYr3 >= 0 ? t.positive : t.value}`}>
-                  {fmt(Math.round(calc.netCashFlowAfterDebtYr3))}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {/* Seller Cash In */}
-        <div className={`border rounded-lg overflow-hidden ${t.card}`}>
-          <table className="w-full text-xs">
-            <thead>
-              <tr className={t.tableHead}>
-                <th className="px-3 py-2 text-left w-56" />
-                <th className="px-3 py-2 text-right">Years 1 - 2</th>
-                <th className="px-3 py-2 text-right">Years 3+ ...</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className={`border-t ${t.divider}`}>
-                <td className={`px-3 py-2 font-semibold ${t.value}`}>Operational Expenses (increases)</td>
-                <td className="px-3 py-2 text-right"><EditableInput value={inputs.operationalExpenses} onChange={(v) => upd("operationalExpenses", v)} /></td>
-                <td className="px-3 py-2 text-right"><EditableInput value={inputs.operationalExpenses} onChange={(v) => upd("operationalExpenses", v)} /></td>
-              </tr>
-              <tr className={`border-t ${t.divider}`}>
-                <td className={`px-3 py-2 font-semibold ${t.value}`}>Equity Distributions (est)</td>
-                <td className={`px-3 py-2 text-right ${t.valueBold}`}>{fmt(Math.round(calc.equityDistributions))}</td>
-                <td className={`px-3 py-2 text-right ${t.valueBold}`}>{fmt(Math.round(calc.equityDistributions))}</td>
-              </tr>
-              <tr className={`border-t ${t.divider}`}>
-                <td className={`px-3 py-2 font-semibold ${t.value}`}>Seller Financing Payments</td>
-                <td className={`px-3 py-2 text-right ${t.valueBold}`}>{fmt(Math.round(calc.sfPaymentYr12))}</td>
-                <td className={`px-3 py-2 text-right ${t.valueBold}`}>{fmt(Math.round(calc.sfPaymentYr3))}</td>
-              </tr>
-              <tr className={`border-t-2 ${t.sectionDivider}`}>
-                <td className={`px-3 py-2 font-bold ${t.value}`}>Annual Cash to Seller(s) (est)</td>
-                <td className={`px-3 py-2 text-right ${t.valueBold}`}>{fmt(Math.round(calc.sellerCashInYr12))}</td>
-                <td className={`px-3 py-2 text-right ${t.valueBold}`}>{fmt(Math.round(calc.sellerCashInYr3))}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {/* Operating Cash Flow */}
-        <div className={`border rounded-lg overflow-hidden ${t.card}`}>
-          <table className="w-full text-xs">
-            <thead>
-              <tr className={t.tableHead}>
-                <th className="px-3 py-2 text-left w-56" />
-                <th className="px-3 py-2 text-right">Years 1 - 2</th>
-                <th className="px-3 py-2 text-right">Years 3+ ...</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td className={`px-3 py-2 font-bold ${ds.heading}`}>Operating Cash Flow</td>
-                <td className={`px-3 py-2 text-right font-bold ${calc.operatingCashFlowYr12 >= 0 ? t.positive : t.negative}`}>
-                  {fmt(Math.round(calc.operatingCashFlowYr12))}
-                </td>
-                <td className={`px-3 py-2 text-right font-bold ${calc.operatingCashFlowYr3 >= 0 ? t.positive : t.negative}`}>
-                  {fmt(Math.round(calc.operatingCashFlowYr3))}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {/* Profit Projections */}
-        <div className={`border rounded-lg overflow-hidden ${t.card}`}>
-          <table className="w-full text-xs">
-            <tbody>
-              <tr className={`border-b ${t.divider}`}>
-                <td className={`px-3 py-2 font-bold ${t.value} w-56`}>5 Years of Net Profits</td>
-                <td className={`px-3 py-2 ${t.valueBold}`}>{fmt(Math.round(calc.fiveYearNetProfits))}</td>
-              </tr>
-              <tr className={`border-b ${t.divider}`}>
-                <td className={`px-3 py-2 font-bold ${t.value}`}>10 Years of Net Profits</td>
-                <td className={`px-3 py-2 ${t.valueBold}`}>{fmt(Math.round(calc.tenYearNetProfits))}</td>
-              </tr>
-              <tr className={t.highlight}>
-                <td className={`px-3 py-2 ${t.highlightText}`}>BUYER EXIT PROFIT &mdash; NO GROWTH</td>
-                <td className={`px-3 py-2 text-right ${t.highlightText}`}>{fmt(Math.round(calc.buyerExitProfitNoGrowth))}</td>
-              </tr>
-              <tr className={t.highlight}>
-                <td className={`px-3 py-2 ${t.highlightText}`}>BUYER EXIT PROFIT + 3 YR CASHFLOW</td>
-                <td className={`px-3 py-2 text-right ${t.highlightText}`}>{fmt(Math.round(calc.buyerExitProfitWithCashflow))}</td>
-              </tr>
-            </tbody>
-          </table>
-          <p className={`px-3 py-1 ${t.note}`}>
-            {inputs.exitYears} Years, debt amortized to {fmt(Math.round(calc.remainingDebt))} remaining, {inputs.exitMultiple}x multiple on cashflow
-            {Number(inputs.exitBrokerFeePct) > 0 ? `, ${inputs.exitBrokerFeePct}% broker fee` : ""}
-            , {inputs.exitSharePct}% share
-          </p>
-        </div>
-
-        {/* Cash to Seller */}
-        <div className={`border rounded-lg overflow-hidden ${t.card}`}>
-          <table className="w-full text-xs">
-            <tbody>
-              <tr className={`border-b ${t.divider}`}>
-                <td className={`px-3 py-2 font-semibold ${t.value} w-56`}>Cash to Seller(s) at Closing</td>
-                <td className={`px-3 py-2 ${t.valueBold}`}>{fmt(Math.round(calc.cashToSellerAtClosing))}</td>
-              </tr>
-              <tr className={`border-b ${t.divider}`}>
-                <td className={`px-3 py-2 font-semibold ${t.value}`}>Cash to Seller(s) from Seller Financing</td>
-                <td className={`px-3 py-2 ${t.valueBold}`}>{fmt(Math.round(calc.cashFromSellerFinancing))}</td>
-              </tr>
-              <tr>
-                <td className={`px-3 py-2 font-bold ${t.value}`}>Total Cash to Seller(s)</td>
-                <td className={`px-3 py-2 ${t.valueBold}`}>{fmt(Math.round(calc.totalCashToSeller))}</td>
-              </tr>
-            </tbody>
-          </table>
-          {calc.cashFromSellerFinancing > 0 && (
-            <p className={`px-3 py-1 ${t.note}`}>over a {inputs.sellerFinancingTerm} year period</p>
-          )}
-        </div>
-      </div>
-    );
-  }
-
   return (
     <AppShell>
       <div className="flex-1 overflow-auto">
-        <div className="max-w-7xl mx-auto py-6 px-6 space-y-6">
-
-          {/* Hero header card */}
+        <div className="max-w-7xl mx-auto py-6 px-6 space-y-5">
+          {/* Hero */}
           <div className={`rounded-2xl border overflow-hidden ${ds.card}`}>
             <div className={`h-1 ${ds.tabIndicator}`} />
-            <div className="px-6 py-5 flex items-center justify-between gap-4">
-              <div className="flex-1 min-w-0">
-                <p className={`text-[10px] uppercase tracking-wider font-semibold ${ds.accent}`}>Scenario Calculator</p>
-                <h1 className={`text-2xl font-bold tracking-tight mt-1 ${ds.heading}`}>Side-by-side Comparison</h1>
-              </div>
-            </div>
-            <div className={`flex items-start gap-2 text-xs rounded-none px-6 py-3 border-t ${ds.divider} ${dark ? "bg-amber-950/20" : "bg-amber-50/70"}`}>
-              <svg xmlns="http://www.w3.org/2000/svg" className={`w-4 h-4 shrink-0 mt-0.5 ${t.warning}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-              <p className={`italic ${t.warning}`}>
-                <strong className="font-semibold not-italic">Note:</strong> Edit only the amber-highlighted fields to avoid breaking formulas in other cells.
+            <div className="px-6 py-5">
+              <p className={`text-[10px] uppercase tracking-wider font-semibold ${ds.accent}`}>Scenario Calculator</p>
+              <h1 className={`text-2xl font-bold tracking-tight mt-1 ${ds.heading}`}>Side-by-side Comparison</h1>
+              <p className={`text-sm mt-1 ${ds.headerSubtle}`}>
+                Adjust two financing scenarios and compare outcomes. All numbers update live.
               </p>
             </div>
           </div>
 
-          {/* Side by side scenarios */}
-          <div className="flex gap-8 overflow-x-auto">
-            <ScenarioColumn label="Scenario 1" inputs={s1} setInputs={setS1} calc={calc1} />
-            <ScenarioColumn label="Scenario 2" inputs={s2} setInputs={setS2} calc={calc2} />
-          </div>
-
-          {/* Notes */}
-          <div className="pt-4">
-            <h3 className={`text-[11px] font-semibold uppercase tracking-wider mb-2 ${ds.cardHeaderText}`}>Notes</h3>
-            <div className={`border rounded-2xl h-32 ${ds.card}`} />
+          {/* Side-by-side panels */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <ScenarioPanel
+              label="Scenario 1"
+              inputs={s1}
+              setInputs={setS1}
+              calc={calc1}
+              ds={ds}
+              dark={dark}
+            />
+            <ScenarioPanel
+              label="Scenario 2"
+              inputs={s2}
+              setInputs={setS2}
+              calc={calc2}
+              ds={ds}
+              dark={dark}
+            />
           </div>
         </div>
       </div>
     </AppShell>
+  );
+}
+
+/* ── scenario panel ──────────────────────────────────────── */
+
+type ScenarioPanelProps = {
+  label: string;
+  inputs: ScenarioInputs;
+  setInputs: React.Dispatch<React.SetStateAction<ScenarioInputs>>;
+  calc: Calc;
+  ds: DesignSystem;
+  dark: boolean;
+};
+
+function ScenarioPanel({ label, inputs, setInputs, calc, ds, dark }: ScenarioPanelProps) {
+  const upd = (key: keyof ScenarioInputs, val: string) =>
+    setInputs((prev) => ({ ...prev, [key]: val }));
+
+  return (
+    <div className="space-y-4">
+      {/* Title */}
+      <div className="flex items-center gap-2">
+        <div className={`w-1 h-6 rounded-full ${ds.tabIndicator}`} />
+        <h2 className={`text-lg font-bold tracking-tight ${ds.heading}`}>{label}</h2>
+      </div>
+
+      {/* OUTCOME — emerald highlighted */}
+      <div className={`rounded-2xl border overflow-hidden ${dark ? "bg-gradient-to-br from-emerald-950/30 via-teal-950/20 to-emerald-950/30 border-emerald-800/40" : "bg-gradient-to-br from-emerald-50 via-teal-50/50 to-emerald-50 border-emerald-200"}`}>
+        <div className={`px-5 py-2.5 flex items-center gap-2 border-b ${dark ? "border-emerald-800/40" : "border-emerald-200"}`}>
+          <svg className={`w-4 h-4 ${dark ? "text-emerald-300" : "text-emerald-600"}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
+          </svg>
+          <h3 className={`text-[11px] font-semibold uppercase tracking-wider ${dark ? "text-emerald-200" : "text-emerald-900"}`}>Outcome</h3>
+        </div>
+        <div className="grid grid-cols-2 gap-px">
+          <OutcomeCell ds={ds} dark={dark}
+            label="Buyer Exit Profit"
+            sub="no growth assumed"
+            value={fmtCompact(Math.round(calc.buyerExitProfitNoGrowth))}
+            tone="primary"
+          />
+          <OutcomeCell ds={ds} dark={dark}
+            label="Exit + Cashflow"
+            sub={`${inputs.exitYears}yr cash flow added`}
+            value={fmtCompact(Math.round(calc.buyerExitProfitWithCashflow))}
+            tone="primary"
+          />
+          <OutcomeCell ds={ds} dark={dark}
+            label="Net Cash Flow Yr 1-2"
+            sub="seller finance frozen"
+            value={fmtCompact(Math.round(calc.netCashFlowAfterDebtYr12))}
+            tone={calc.netCashFlowAfterDebtYr12 >= 0 ? "positive" : "negative"}
+          />
+          <OutcomeCell ds={ds} dark={dark}
+            label="Net Cash Flow Yr 3+"
+            sub="all loans active"
+            value={fmtCompact(Math.round(calc.netCashFlowAfterDebtYr3))}
+            tone={calc.netCashFlowAfterDebtYr3 >= 0 ? "positive" : "negative"}
+          />
+        </div>
+      </div>
+
+      {/* Deal Terms */}
+      <Card ds={ds} title="Deal Terms">
+        <Grid>
+          <FieldText ds={ds} label="Company Valuation" value={inputs.companyValuation} onChange={(v) => upd("companyValuation", v)} prefix="$" />
+          <FieldText ds={ds} label="Cash Flow" value={inputs.cashFlow} onChange={(v) => upd("cashFlow", v)} prefix="$" />
+          <FieldStatic ds={ds} label="Sales Multiple" value={`${calc.salesMultiple.toFixed(2)}x`} />
+          <FieldText ds={ds} label="Working Capital" value={inputs.workingCapital} onChange={(v) => upd("workingCapital", v)} prefix="$" />
+          <FieldText ds={ds} label="Buyer Stock %" value={inputs.buyerStockPurchasePct} onChange={(v) => upd("buyerStockPurchasePct", v)} suffix="%" />
+          <FieldText ds={ds} label="Seller Retained %" value={inputs.sellerRetainedPct} onChange={(v) => upd("sellerRetainedPct", v)} suffix="%" />
+        </Grid>
+        <Divider ds={ds} />
+        <Grid cols={2}>
+          <Mini ds={ds} label="Buyer Purchase / Total Loan" value={fmtCompact(Math.round(calc.buyerPurchasePrice))} emphasis />
+          <Mini ds={ds} label="SBA Guarantee + Closing" value={fmtCompact(Math.round(calc.sbaGuaranteeCosts))} sub={`${inputs.sbaGuaranteePct}% + ${fmtCompact(parseCurrency(inputs.sbaGuaranteeFlatFee))} (not in loan)`} />
+        </Grid>
+      </Card>
+
+      {/* Financing — three sources */}
+      <Card ds={ds} title="Financing Mix">
+        <div className="space-y-3">
+          <FinancingRow ds={ds} title="Seller Financing" amount={calc.sellerFinancing}
+            pctLabel={`${(calc.sellerFinancingPct * 100).toFixed(0)}%`}
+            note="2 year payment freeze"
+            rate={inputs.sellerFinancingRate}
+            term={inputs.sellerFinancingTerm}
+            pct={inputs.sellerFinancingPct}
+            onRate={(v) => upd("sellerFinancingRate", v)}
+            onTerm={(v) => upd("sellerFinancingTerm", v)}
+            onPct={(v) => upd("sellerFinancingPct", v)}
+          />
+          <FinancingRow ds={ds} title="Investor Fund" amount={calc.investorFund}
+            pctLabel={`${(calc.investorFundPct * 100).toFixed(0)}%`}
+            rate={inputs.investorInterestRate}
+            term={inputs.investorTerm}
+            pct={inputs.investorFundPct}
+            onRate={(v) => upd("investorInterestRate", v)}
+            onTerm={(v) => upd("investorTerm", v)}
+            onPct={(v) => upd("investorFundPct", v)}
+          />
+          <FinancingRow ds={ds} title="SBA Loan" amount={calc.sbaLoan}
+            pctLabel="balance"
+            rate={inputs.sbaInterestRate}
+            term={inputs.sbaTerm}
+            onRate={(v) => upd("sbaInterestRate", v)}
+            onTerm={(v) => upd("sbaTerm", v)}
+          />
+        </div>
+      </Card>
+
+      {/* Annual Payments */}
+      <Card ds={ds} title="Annual Payments">
+        <div className={`grid grid-cols-3 gap-2 pb-2 mb-2 border-b text-[10px] uppercase tracking-wider font-semibold ${ds.label} ${ds.divider}`}>
+          <div />
+          <div className="text-right">Yr 1-2</div>
+          <div className="text-right">Yr 3+</div>
+        </div>
+        <div className="space-y-2 text-xs">
+          <PaymentRow ds={ds} label="Seller Finance" yr12={calc.sfPaymentYr12} yr3={calc.sfPaymentYr3} />
+          <PaymentRow ds={ds} label="SBA Loan" yr12={calc.sbaPaymentYr12} yr3={calc.sbaPaymentYr3} />
+          <PaymentRow ds={ds} label="Investor" yr12={calc.investorPaymentYr12} yr3={calc.investorPaymentYr3} />
+        </div>
+        <Divider ds={ds} strong />
+        <PaymentRow ds={ds} label="Total Debt Service" yr12={calc.totalDebtServiceYr12} yr3={calc.totalDebtServiceYr3} emphasis />
+        <PaymentRow ds={ds} label="Net Cash Flow" yr12={calc.netCashFlowAfterDebtYr12} yr3={calc.netCashFlowAfterDebtYr3} emphasis tone="auto" />
+      </Card>
+
+      {/* Seller Cash In */}
+      <Card ds={ds} title="Annual Cash to Seller(s)">
+        <Grid cols={2}>
+          <FieldText ds={ds} label="Operational Expenses" value={inputs.operationalExpenses} onChange={(v) => upd("operationalExpenses", v)} prefix="$" />
+          <FieldText ds={ds} label="Equity Distributions" value={inputs.equityDistributions} onChange={(v) => upd("equityDistributions", v)} prefix="$" placeholder="0" />
+        </Grid>
+        <Divider ds={ds} />
+        <div className={`grid grid-cols-3 gap-2 mb-2 text-[10px] uppercase tracking-wider font-semibold ${ds.label}`}>
+          <div />
+          <div className="text-right">Yr 1-2</div>
+          <div className="text-right">Yr 3+</div>
+        </div>
+        <PaymentRow ds={ds} label="Seller Cash In (annual)" yr12={calc.sellerCashInYr12} yr3={calc.sellerCashInYr3} emphasis />
+      </Card>
+
+      {/* Profit Projections */}
+      <Card ds={ds} title="Profit Projections">
+        <Grid cols={2}>
+          <Mini ds={ds} label="5yr Net Profits" value={fmtCompact(Math.round(calc.fiveYearNetProfits))} />
+          <Mini ds={ds} label="10yr Net Profits" value={fmtCompact(Math.round(calc.tenYearNetProfits))} />
+        </Grid>
+      </Card>
+
+      {/* Exit Assumptions */}
+      <Card ds={ds} title="Exit Assumptions">
+        <Grid>
+          <FieldText ds={ds} label="Exit Years" value={inputs.exitYears} onChange={(v) => upd("exitYears", v)} />
+          <FieldText ds={ds} label="Exit Multiple" value={inputs.exitMultiple} onChange={(v) => upd("exitMultiple", v)} suffix="x" />
+          <FieldText ds={ds} label="Broker Fee" value={inputs.exitBrokerFeePct} onChange={(v) => upd("exitBrokerFeePct", v)} suffix="%" />
+          <FieldText ds={ds} label="Buyer Share" value={inputs.exitSharePct} onChange={(v) => upd("exitSharePct", v)} suffix="%" />
+        </Grid>
+        <Divider ds={ds} />
+        <Grid cols={2}>
+          <Mini ds={ds} label="Remaining Debt at Exit" value={fmtCompact(Math.round(calc.remainingDebt))} />
+          <Mini ds={ds} label="Exit Valuation" value={fmtCompact(Math.round(calc.exitValuation))} />
+        </Grid>
+      </Card>
+
+      {/* Cash to Seller */}
+      <Card ds={ds} title="Total Cash to Seller(s)">
+        <div className="space-y-2 text-xs">
+          <SimpleRow ds={ds} label="At closing" value={fmtCompact(Math.round(calc.cashToSellerAtClosing))} />
+          <SimpleRow ds={ds} label="From seller financing" value={fmtCompact(Math.round(calc.cashFromSellerFinancing))} />
+        </div>
+        <Divider ds={ds} strong />
+        <SimpleRow ds={ds} label="Total Cash to Seller(s)" value={fmtCompact(Math.round(calc.totalCashToSeller))} emphasis />
+        {calc.cashFromSellerFinancing > 0 && (
+          <p className={`mt-2 text-[11px] italic ${ds.muted}`}>over a {inputs.sellerFinancingTerm} year period</p>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/* ── primitives ──────────────────────────────────────────── */
+
+function Card({ ds, title, children }: { ds: DesignSystem; title: string; children: ReactNode }) {
+  return (
+    <section className={`rounded-2xl border overflow-hidden ${ds.card}`}>
+      <div className={`px-5 py-2.5 border-b ${ds.divider}`}>
+        <h3 className={`text-[11px] font-semibold uppercase tracking-wider ${ds.cardHeaderText}`}>{title}</h3>
+      </div>
+      <div className="px-5 py-4">{children}</div>
+    </section>
+  );
+}
+
+function Divider({ ds, strong }: { ds: DesignSystem; strong?: boolean }) {
+  return <div className={`border-t my-3 ${strong ? ds.dividerStrong : ds.divider}`} />;
+}
+
+function Grid({ cols, children }: { cols?: 2 | 3; children: ReactNode }) {
+  const cls = cols === 2 ? "grid grid-cols-1 sm:grid-cols-2 gap-3" : "grid grid-cols-2 sm:grid-cols-3 gap-3";
+  return <div className={cls}>{children}</div>;
+}
+
+function Label({ ds, children }: { ds: DesignSystem; children: ReactNode }) {
+  return <label className={`block text-[10px] uppercase tracking-wider font-semibold ${ds.label}`}>{children}</label>;
+}
+
+function Input({ ds, value, onChange, placeholder, prefix, suffix }: { ds: DesignSystem; value: string; onChange: (v: string) => void; placeholder?: string; prefix?: string; suffix?: string }) {
+  return (
+    <div className="relative">
+      {prefix && <span className={`absolute left-3 top-1/2 -translate-y-1/2 text-xs ${ds.muted}`}>{prefix}</span>}
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className={`w-full text-sm py-1.5 rounded-lg border outline-none ${ds.input} ${prefix ? "pl-6" : "pl-3"} ${suffix ? "pr-7" : "pr-3"}`}
+      />
+      {suffix && <span className={`absolute right-3 top-1/2 -translate-y-1/2 text-xs ${ds.muted}`}>{suffix}</span>}
+    </div>
+  );
+}
+
+function FieldText({ ds, label, value, onChange, placeholder, prefix, suffix }: { ds: DesignSystem; label: string; value: string; onChange: (v: string) => void; placeholder?: string; prefix?: string; suffix?: string }) {
+  return (
+    <div>
+      <Label ds={ds}>{label}</Label>
+      <div className="mt-1"><Input ds={ds} value={value} onChange={onChange} placeholder={placeholder} prefix={prefix} suffix={suffix} /></div>
+    </div>
+  );
+}
+
+function FieldStatic({ ds, label, value }: { ds: DesignSystem; label: string; value: string }) {
+  return (
+    <div>
+      <Label ds={ds}>{label}</Label>
+      <div className={`mt-1 text-sm font-semibold py-1.5 ${ds.value}`}>{value}</div>
+    </div>
+  );
+}
+
+function Mini({ ds, label, value, sub, emphasis }: { ds: DesignSystem; label: string; value: string; sub?: string; emphasis?: boolean }) {
+  return (
+    <div>
+      <div className={`text-[10px] uppercase tracking-wider font-semibold ${ds.label}`}>{label}</div>
+      <div className={`mt-0.5 text-sm font-bold ${emphasis ? ds.accentStrong : ds.value}`}>{value}</div>
+      {sub && <div className={`text-[10px] mt-0.5 italic ${ds.muted}`}>{sub}</div>}
+    </div>
+  );
+}
+
+function OutcomeCell({ ds, dark, label, sub, value, tone }: { ds: DesignSystem; dark: boolean; label: string; sub?: string; value: string; tone: "primary" | "positive" | "negative" }) {
+  const valueColor = tone === "primary"
+    ? (dark ? "text-emerald-200" : "text-emerald-900")
+    : tone === "positive"
+      ? ds.positive
+      : ds.negative;
+  return (
+    <div className={`px-5 py-3 ${dark ? "bg-slate-950/20" : "bg-white/40"}`}>
+      <div className={`text-[10px] uppercase tracking-wider font-semibold ${dark ? "text-emerald-400/80" : "text-emerald-700/80"}`}>{label}</div>
+      <div className={`mt-0.5 text-lg font-bold tracking-tight ${valueColor}`}>{value}</div>
+      {sub && <div className={`text-[10px] mt-0.5 italic ${ds.muted}`}>{sub}</div>}
+    </div>
+  );
+}
+
+type FinancingRowProps = {
+  ds: DesignSystem;
+  title: string;
+  amount: number;
+  pctLabel: string;
+  note?: string;
+  rate: string;
+  term: string;
+  pct?: string;
+  onRate: (v: string) => void;
+  onTerm: (v: string) => void;
+  onPct?: (v: string) => void;
+};
+
+function FinancingRow({ ds, title, amount, pctLabel, note, rate, term, pct, onRate, onTerm, onPct }: FinancingRowProps) {
+  return (
+    <div className={`rounded-lg border px-4 py-3 ${ds.card}`}>
+      <div className="flex items-baseline justify-between gap-3 mb-2">
+        <div className="min-w-0">
+          <div className={`text-sm font-semibold ${ds.value}`}>{title}</div>
+          {note && <div className={`text-[10px] italic ${ds.muted}`}>{note}</div>}
+        </div>
+        <div className="text-right shrink-0">
+          <div className={`text-sm font-bold ${ds.accentStrong}`}>{fmtCompact(Math.round(amount))}</div>
+          <div className={`text-[10px] ${ds.muted}`}>{pctLabel}</div>
+        </div>
+      </div>
+      <div className={`grid ${onPct ? "grid-cols-3" : "grid-cols-2"} gap-2`}>
+        {onPct && (
+          <div>
+            <Label ds={ds}>%</Label>
+            <div className="mt-1"><Input ds={ds} value={pct ?? ""} onChange={onPct} suffix="%" /></div>
+          </div>
+        )}
+        <div>
+          <Label ds={ds}>Rate</Label>
+          <div className="mt-1"><Input ds={ds} value={rate} onChange={onRate} suffix="%" /></div>
+        </div>
+        <div>
+          <Label ds={ds}>Term</Label>
+          <div className="mt-1"><Input ds={ds} value={term} onChange={onTerm} suffix="y" /></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PaymentRow({ ds, label, yr12, yr3, emphasis, tone }: { ds: DesignSystem; label: string; yr12: number; yr3: number; emphasis?: boolean; tone?: "auto" }) {
+  const cls12 = tone === "auto" ? (yr12 >= 0 ? ds.positive : ds.negative) : ds.value;
+  const cls3 = tone === "auto" ? (yr3 >= 0 ? ds.positive : ds.negative) : ds.value;
+  return (
+    <div className="grid grid-cols-3 gap-2 items-center text-xs py-0.5">
+      <div className={`${emphasis ? "font-bold " + ds.value : ds.headerSubtle}`}>{label}</div>
+      <div className={`text-right ${emphasis ? "font-bold " + cls12 : "font-semibold " + cls12}`}>{fmtCompact(Math.round(yr12))}</div>
+      <div className={`text-right ${emphasis ? "font-bold " + cls3 : "font-semibold " + cls3}`}>{fmtCompact(Math.round(yr3))}</div>
+    </div>
+  );
+}
+
+function SimpleRow({ ds, label, value, emphasis }: { ds: DesignSystem; label: string; value: string; emphasis?: boolean }) {
+  return (
+    <div className="flex items-center justify-between text-xs">
+      <span className={emphasis ? `font-bold ${ds.value}` : ds.headerSubtle}>{label}</span>
+      <span className={emphasis ? `font-bold ${ds.accentStrong}` : `font-semibold ${ds.value}`}>{value}</span>
+    </div>
   );
 }
